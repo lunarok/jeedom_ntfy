@@ -51,7 +51,7 @@ class ntfyCmd extends cmd {
 				foreach ($values as $value) {
 					$data[] = trim($value);
 					$test = explode(":", $value);
-					if (trim($test[0]) == 'Filename') {
+					if (trim($test[0]) == 'Filename' && isset($test[1])) {
 						$_options['files'][] = trim($test[1]);
 					}
 				}
@@ -69,17 +69,20 @@ class ntfyCmd extends cmd {
 			curl_setopt($request_http, CURLOPT_HTTPHEADER, $data); 
 		}
 		if ($this->getEqlogic()->getConfiguration('user','') != '') {
-			log::add('ntfy', 'debug', 'Using auth : ' . $this->getEqlogic()->getConfiguration('user') . ':' . $this->getEqlogic()->getConfiguration('password'));
+			log::add('ntfy', 'debug', 'Using auth');
 			curl_setopt($request_http, CURLOPT_USERPWD, $this->getEqlogic()->getConfiguration('user') . ':' . $this->getEqlogic()->getConfiguration('password'));
 			//$data[] = 'Authorisation: Basic '. base64_encode($this->getEqlogic()->getConfiguration('user') . ':' . $this->getEqlogic()->getConfiguration('password'));
 		}
 		if ($this->getEqlogic()->getConfiguration('user','') == '' && $this->getEqlogic()->getConfiguration('password','') != '') {
 			curl_setopt($request_http, CURLOPT_USERPWD, ':' . $this->getEqlogic()->getConfiguration('password'));
 		}
-		if ($_options['message'] != '') {
+		if (isset($_options['message']) && $_options['message'] != '') {
 			curl_setopt($request_http, CURLOPT_POSTFIELDS, $_options['message']);
 			log::add('ntfy', 'debug', 'Send notify ' . $_options['message'] . ' with option ' . print_r($data, true));
 			$output = curl_exec($request_http);
+			if ($output === false) {
+				log::add('ntfy', 'error', __('Envoi impossible : ', __FILE__) . curl_error($request_http));
+			}
 			log::add('ntfy', 'debug', 'Result : ' . $output);
 			curl_close($request_http);
 		}
@@ -92,17 +95,28 @@ class ntfyCmd extends cmd {
 				if (!file_exists(realpath($file))) {
 					continue;
 				}
-				$data[] = 'Filename: ' . $file;
-				$data[] = 'Content-Type: ' . mime_content_type(realpath($file));
-				$data[] = 'Authorization: Basic ' . base64_encode($this->getEqlogic()->getConfiguration('user') . ':' . $this->getEqlogic()->getConfiguration('password'));
-				file_get_contents($this->getEqlogic()->getConfiguration('url'), false, stream_context_create([
+				$headers = array();
+				foreach ($data as $header) {
+					if (stripos($header, 'Filename:') !== 0) {
+						$headers[] = $header;
+					}
+				}
+				$headers[] = 'Filename: ' . basename($file);
+				$headers[] = 'Content-Type: ' . mime_content_type(realpath($file));
+				if ($this->getEqlogic()->getConfiguration('user', '') != '' || $this->getEqlogic()->getConfiguration('password', '') != '') {
+					$headers[] = 'Authorization: Basic ' . base64_encode($this->getEqlogic()->getConfiguration('user') . ':' . $this->getEqlogic()->getConfiguration('password'));
+				}
+				$output = file_get_contents($this->getEqlogic()->getConfiguration('url'), false, stream_context_create([
 					'http' => [
 						'method' => 'PUT',
-						'header' => $data,
+						'header' => $headers,
 						'content' => file_get_contents(realpath($file))
 					]
 				]));
 
+				if ($output === false) {
+					log::add('ntfy', 'error', __('Envoi du fichier impossible : ', __FILE__) . $file);
+				}
 				/*curl_setopt($request_http, CURLOPT_CUSTOMREQUEST, "PUT");
 				curl_setopt($request_http, CURLOPT_RETURNTRANSFER, 1);
 				$post = new CurlFile(realpath($file),mime_content_type(realpath($file)));
